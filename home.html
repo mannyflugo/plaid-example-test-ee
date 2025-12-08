@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Budgeting App</title>
+    <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            margin: 10px 0;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        #transactions {
+            margin-top: 20px;
+        }
+        .transaction {
+            border: 1px solid #ddd;
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 5px;
+            background-color: #f9f9f9;
+        }
+        .transaction.negative {
+            border-left: 4px solid #f44336;
+        }
+        .transaction.positive {
+            border-left: 4px solid #4CAF50;
+        }
+        .amount {
+            font-size: 18px;
+            font-weight: bold;
+        }
+        .date {
+            color: #666;
+            font-size: 14px;
+        }
+        #text-to-speech-section {
+            margin-top: 40px;
+            padding: 20px;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            background-color: #f9f9f9;
+        }
+        #text-to-speech-section h2 {
+            margin-top: 0;
+        }
+        #tts-input {
+            width: 100%;
+            min-height: 100px;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            font-size: 16px;
+            font-family: Arial, sans-serif;
+            resize: vertical;
+            box-sizing: border-box;
+        }
+        #tts-voice-select {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            font-size: 16px;
+            margin: 10px 0;
+            box-sizing: border-box;
+        }
+        #tts-button {
+            background-color: #2196F3;
+            width: 100%;
+        }
+        #tts-button:hover {
+            background-color: #1976D2;
+        }
+        #tts-button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        #tts-audio {
+            width: 100%;
+            margin-top: 15px;
+        }
+        #tts-status {
+            margin-top: 10px;
+            padding: 10px;
+            border-radius: 5px;
+            display: none;
+        }
+        #tts-status.success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        #tts-status.error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        #tts-status.loading {
+            background-color: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+    </style>
+</head>
+<body>
+    <h1>Budgeting App</h1>
+    
+    <div>
+        <button id="link-button">Connect Bank Account</button>
+        <button id="fetch-transactions" style="display:none;">Fetch Transactions</button>
+    </div>
+    
+    <div id="transactions"></div>
+
+    <!-- Text-to-Speech Section -->
+    <div id="text-to-speech-section">
+        <h2>Text to Speech</h2>
+        <textarea id="tts-input" placeholder="Enter text to convert to speech..."></textarea>
+        <select id="tts-voice-select">
+            <option value="">Loading voices...</option>
+        </select>
+        <button id="tts-button">Convert to Speech</button>
+        <div id="tts-status"></div>
+        <audio id="tts-audio" controls style="display:none;"></audio>
+    </div>
+
+    <script>
+        let accessToken = null;
+        let linkHandler = null;
+
+        // Initialize Plaid Link
+        async function initializePlaidLink() {
+            try {
+                // Get link token from your server
+                const response = await fetch('http://localhost:3000/api/create_link_token', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ userId: 'test-user-123' })
+                });
+                
+                const data = await response.json();
+                const linkToken = data.link_token;
+
+                // Initialize Plaid Link
+                linkHandler = Plaid.create({
+                    token: linkToken,
+                    onSuccess: async (public_token, metadata) => {
+                        console.log('Success!', public_token, metadata);
+                        
+                        // Exchange public_token for access_token
+                        const exchangeResponse = await fetch('http://localhost:3000/api/exchange_public_token', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ public_token: public_token })
+                        });
+                        
+                        const exchangeData = await exchangeResponse.json();
+                        accessToken = exchangeData.access_token;
+                        
+                        alert('Bank account connected!');
+                        document.getElementById('fetch-transactions').style.display = 'block';
+                        document.getElementById('link-button').style.display = 'none';
+                    },
+                    onExit: (err, metadata) => {
+                        if (err != null) {
+                            console.error('Error:', err);
+                        }
+                    },
+                });
+            } catch (error) {
+                console.error('Error initializing Plaid:', error);
+            }
+        }
+
+        // Fetch and display transactions
+        async function fetchTransactions() {
+            if (!accessToken) {
+                alert('Please connect a bank account first');
+                return;
+            }
+
+            try {
+                const response = await fetch('http://localhost:3000/api/transactions', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ access_token: accessToken })
+                });
+                
+                const data = await response.json();
+                displayTransactions(data.transactions);
+            } catch (error) {
+                console.error('Error fetching transactions:', error);
+            }
+        }
+
+        // Display transactions on screen
+        function displayTransactions(transactions) {
+            const container = document.getElementById('transactions');
+            container.innerHTML = '<h2>Transactions</h2>';
+            
+            if (transactions.length === 0) {
+                container.innerHTML += '<p>No transactions found.</p>';
+                return;
+            }
+
+            transactions.forEach(transaction => {
+                const div = document.createElement('div');
+                div.className = `transaction ${transaction.amount < 0 ? 'negative' : 'positive'}`;
+                
+                const date = new Date(transaction.date).toLocaleDateString();
+                const amount = transaction.amount < 0 
+                    ? `-$${Math.abs(transaction.amount).toFixed(2)}` 
+                    : `+$${transaction.amount.toFixed(2)}`;
+                
+                div.innerHTML = `
+                    <div class="date">${date}</div>
+                    <div><strong>${transaction.name || transaction.merchant_name || 'Transaction'}</strong></div>
+                    <div class="amount" style="color: ${transaction.amount < 0 ? '#f44336' : '#4CAF50'}">
+                        ${amount}
+                    </div>
+                    <div style="color: #666; font-size: 14px; margin-top: 5px;">
+                        ${transaction.category ? transaction.category.join(', ') : 'Uncategorized'}
+                    </div>
+                `;
+                
+                container.appendChild(div);
+            });
+        }
+
+        // Event listeners
+        document.getElementById('link-button').addEventListener('click', () => {
+            if (linkHandler) {
+                linkHandler.open();
+            }
+        });
+
+        document.getElementById('fetch-transactions').addEventListener('click', fetchTransactions);
+
+        // Text-to-Speech functionality
+        let availableVoices = [];
+
+        // Load available voices
+        async function loadVoices() {
+            try {
+                const response = await fetch('http://localhost:3000/api/text-to-speech/voices');
+                const data = await response.json();
+                availableVoices = data.voices;
+                
+                console.log('Loaded voices:', availableVoices);
+                
+                const select = document.getElementById('tts-voice-select');
+                select.innerHTML = '';
+                
+                availableVoices.forEach(voice => {
+                    const option = document.createElement('option');
+                    option.value = voice.value;
+                    option.textContent = voice.label;
+                    select.appendChild(option);
+                });
+                
+                console.log('Voice dropdown populated with', select.options.length, 'options');
+                
+                // Set default to first voice
+                if (availableVoices.length > 0) {
+                    select.value = availableVoices[0].value;
+                }
+            } catch (error) {
+                console.error('Error loading voices:', error);
+                document.getElementById('tts-voice-select').innerHTML = '<option value="en-US-AvaNeural">English (US) - Ava (Default)</option>';
+            }
+        }
+
+        // Convert text to speech
+        async function convertToSpeech() {
+            const text = document.getElementById('tts-input').value.trim();
+            const voice = document.getElementById('tts-voice-select').value;
+            const button = document.getElementById('tts-button');
+            const status = document.getElementById('tts-status');
+            const audio = document.getElementById('tts-audio');
+            
+            // Validate input
+            if (!text) {
+                showStatus('Please enter some text to convert.', 'error');
+                return;
+            }
+            
+            if (text.length > 5000) {
+                showStatus('Text is too long. Maximum 5000 characters.', 'error');
+                return;
+            }
+            
+            // Disable button and show loading
+            button.disabled = true;
+            showStatus('Converting text to speech...', 'loading');
+            audio.style.display = 'none';
+            
+            try {
+                const response = await fetch('http://localhost:3000/api/text-to-speech', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text: text, voice: voice })
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    // Set audio source and show player
+                    audio.src = `http://localhost:3000${data.audioUrl}`;
+                    audio.style.display = 'block';
+                    showStatus(`Success! Audio generated. (${data.textLength} characters)`, 'success');
+                    
+                    // Auto-play audio
+                    audio.play().catch(err => {
+                        console.log('Auto-play prevented:', err);
+                        showStatus('Audio ready. Click play to listen.', 'success');
+                    });
+                } else {
+                    showStatus(`Error: ${data.error}`, 'error');
+                }
+            } catch (error) {
+                console.error('Error converting to speech:', error);
+                showStatus(`Error: ${error.message}`, 'error');
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        // Show status message
+        function showStatus(message, type) {
+            const status = document.getElementById('tts-status');
+            status.textContent = message;
+            status.className = type;
+            status.style.display = 'block';
+            
+            // Auto-hide success messages after 5 seconds
+            if (type === 'success') {
+                setTimeout(() => {
+                    status.style.display = 'none';
+                }, 5000);
+            }
+        }
+
+        // Event listeners for text-to-speech
+        document.getElementById('tts-button').addEventListener('click', convertToSpeech);
+        
+        // Allow Enter key to convert (Ctrl+Enter or Cmd+Enter)
+        document.getElementById('tts-input').addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                convertToSpeech();
+            }
+        });
+
+        // Initialize on page load
+        initializePlaidLink();
+        loadVoices();
+    </script>
+</body>
+</html>
